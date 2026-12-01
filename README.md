@@ -218,6 +218,7 @@ substitute for a committed instrumentation suite.
 - **No live prices for Gojek, TADA or CDG Zig.** This is a provider-API limitation, not a missing screen. The app opens their apps so you can see the fare and finish the booking.
 - **Grab live fares require partner credentials.** Without onboarding, Grab is reported unavailable. The Grab client was written against the published contract, but could not be exercised against a real partner account in this environment.
 - **Address → coordinates uses the device geocoder.** It is biased to Singapore and fails clearly when unavailable. There is no address autocomplete or map picker yet.
+- **Fresh location on Android 8–10.** Those versions fall back to the last known fix (rejected if older than five minutes); Android 11+ requests a fresh single fix.
 - **Handoff opens the provider's home screen.** We found no documented consumer deep link that pre-fills a full trip for any of the four providers, so the app does not invent one. (Public `grab://` and `gojek://` schemes are documented for payment/wallet redirects, not trip prefill.) The trip is shown before handoff so it can be re-entered.
 - **No booking inside this app**, by design. Provider terms and safety rules require the booking to happen in the provider's own app.
 - Fares are estimates: surge, tolls, booking fees and availability are decided by the provider.
