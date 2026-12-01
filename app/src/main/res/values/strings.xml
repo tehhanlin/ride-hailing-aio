@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RideCompare SG</string>
+
+    <!-- Header -->
+    <string name="header_title">Compare rides in Singapore</string>
+    <string name="header_subtitle">Check Grab, Gojek, TADA and CDG Zig in one place, then book in the app you choose.</string>
+    <string name="info_button">About this app</string>
+
+    <!-- Trip form -->
+    <string name="trip_section_title">Your trip</string>
+    <string name="pickup_label">Pickup</string>
+    <string name="pickup_placeholder">e.g. Marina Bay Sands, Singapore</string>
+    <string name="dropoff_label">Destination</string>
+    <string name="dropoff_placeholder">e.g. Changi Airport, Singapore</string>
+    <string name="use_current_location_description">Fill the pickup field with your current location</string>
+    <string name="swap_locations">Swap pickup and destination</string>
+    <string name="compare_button">Compare fares</string>
+    <string name="comparing_button">Comparing…</string>
+    <string name="clear_trip">Clear trip</string>
+    <string name="location_loading">Getting your location…</string>
+
+    <!-- Location permission rationale -->
+    <string name="location_rationale_title">Use your current location?</string>
+    <string name="location_rationale_body">RideCompare uses approximate location only when you tap “Use my current location”, and only to fill in your pickup point. It is not tracked or stored by this app. You can type the address instead.</string>
+    <string name="location_rationale_allow">Allow</string>
+    <string name="location_rationale_cancel">Type it instead</string>
+
+    <!-- Results -->
+    <string name="results_title">Fare comparison</string>
+    <string name="results_empty">Enter a pickup and destination, then tap Compare fares to check each provider.</string>
+    <string name="status_idle">Not checked yet</string>
+    <string name="status_loading">Checking fare…</string>
+    <string name="status_no_quote">No fare returned</string>
+    <string name="status_unavailable">Live fare unavailable</string>
+    <string name="status_error">Couldn\'t check fare</string>
+    <string name="lowest_badge">Lowest</string>
+    <string name="quote_expires_in">Valid for about %1$s</string>
+    <string name="quote_expired">This quote has expired</string>
+    <string name="quote_fees_unknown">Fees may be added</string>
+    <string name="resolved_address_note">Address used: %1$s</string>
+    <string name="retry">Retry</string>
+    <string name="open_provider">Open %1$s</string>
+    <string name="get_provider">Get %1$s</string>
+    <string name="provider_installed">Installed</string>
+    <string name="provider_not_installed">Not installed</string>
+    <string name="comparison_summary_title">Lowest returned estimate</string>
+    <string name="comparison_summary_body">%1$s · %2$s</string>
+    <string name="comparison_caveat">Cheapest by the lower end of the returned range. Ride types, included fees and quote times can differ, and providers may add surge, booking or toll charges. Always confirm the final price in the provider app.</string>
+    <string name="comparison_caveat_types">Ride types differ across the returned quotes, so these prices may not be like-for-like.</string>
+    <string name="comparison_caveat_fees">Some providers did not state whether all fees are included.</string>
+    <string name="comparison_caveat_fresh">Quotes are not refreshed continuously. Compare again if your plans change.</string>
+
+    <!-- Handoff dialog -->
+    <string name="handoff_title">Continue to %1$s?</string>
+    <string name="handoff_trip_title">Trip details</string>
+    <string name="handoff_pickup">From</string>
+    <string name="handoff_dropoff">To</string>
+    <string name="handoff_estimate">Returned estimate</string>
+    <string name="handoff_no_estimate">No live estimate — check the price in %1$s.</string>
+    <string name="handoff_body">This opens the %1$s app. Your ride is not booked yet and the trip may not be pre-filled — check the same pickup and destination there. %1$s sets availability, final pricing and the booking.</string>
+    <string name="handoff_not_installed_body">%1$s isn\'t installed. You can get it from the Play Store, then come back and compare again.</string>
+    <string name="handoff_continue">Open %1$s</string>
+    <string name="handoff_get_app">Get %1$s</string>
+    <string name="handoff_cancel">Cancel</string>
+    <string name="handoff_booked_note">Booking happens in the provider app, not here.</string>
+
+    <!-- About dialog -->
+    <string name="about_title">How this works</string>
+    <string name="about_live_title">Live fares</string>
+    <string name="about_live_body">Only providers with an authorised, documented fare API can return live prices. Grab fares can be fetched through your own backend proxy (recommended) or, for local development, with Grab Public Partner API credentials. Gojek, TADA and CDG Zig do not publish a fare-estimate API for third-party apps, so the app never invents a price for them.</string>
+    <string name="about_handoff_title">Booking</string>
+    <string name="about_handoff_body">Choosing a provider opens its official app. You finish the booking there. RideCompare does not log in for you, does not store provider credentials and cannot book a ride.</string>
+    <string name="about_privacy_title">Privacy</string>
+    <string name="about_privacy_body">Trip details stay on your device until you tap Compare. Typed addresses are resolved with your device\'s Geocoder, which may use a network service; pickup and destination are then sent only to your fare proxy or the Grab API. No accounts, analytics or location tracking, and approximate location is requested only when you tap “Use my current location”.</string>
+    <string name="about_close">Got it</string>
+
+    <!-- Generic -->
+    <string name="validation_pickup_blank">Enter a pickup location.</string>
+    <string name="validation_pickup_short">Pickup location is too short. Add an address or landmark.</string>
+    <string name="validation_dropoff_blank">Enter a destination.</string>
+    <string name="validation_dropoff_short">Destination is too short. Add an address or landmark.</string>
+    <string name="validation_same_location">Pickup and destination must be different.</string>
+    <string name="disclaimer">Estimates only. Availability, final pricing and booking are handled by the provider you choose.</string>
+    <string name="app_subtitle">Singapore</string>
+    <string name="swap_short">Swap</string>
+    <string name="trip_hint">Singapore addresses, landmarks or postal codes</string>
+    <string name="capability_live">Partner fare API</string>
+    <string name="capability_partner">Partner API only</string>
+    <string name="capability_none">No public fare API</string>
+    <string name="results_empty_detail">Only a provider with a documented, authorised fare API can return a live price. The others are opened directly so you can see their price there.</string>
+    <string name="no_live_fares_title">No live fare was returned</string>
+    <string name="no_live_fares_body">None of the configured integrations produced a price for this trip. Open a provider app to see its fare, then come back and compare again. Your trip stays on this screen.</string>
+    <string name="open_play_store">Play Store</string>
+</resources>
