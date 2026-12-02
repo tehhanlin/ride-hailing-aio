@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
                         providers = container.providers,
                         handoff = container.handoff,
                         locationSource = container.locationSource,
+                        geocoder = container.geocoder,
                     ),
                 )
                 CompareRoute(viewModel)

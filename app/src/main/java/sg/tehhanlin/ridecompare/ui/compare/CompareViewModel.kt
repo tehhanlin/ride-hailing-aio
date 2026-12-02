@@ -12,13 +12,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import sg.tehhanlin.ridecompare.data.geo.AddressGeocoder
 import sg.tehhanlin.ridecompare.data.geo.LocationOutcome
 import sg.tehhanlin.ridecompare.data.geo.LocationSource
+import sg.tehhanlin.ridecompare.data.geo.PlaceSuggestion
 import sg.tehhanlin.ridecompare.data.handoff.HandoffGateway
 import sg.tehhanlin.ridecompare.data.handoff.HandoffOutcome
 import sg.tehhanlin.ridecompare.data.handoff.HandoffPlanner
@@ -47,12 +51,11 @@ sealed interface ProviderUiState {
     data class Error(val reason: String, val retryable: Boolean) : ProviderUiState
 }
 
-enum class UiMessageAction { OPEN_STORE }
+data class UiMessage(val text: String)
 
-data class UiMessage(
-    val text: String,
-    val action: UiMessageAction? = null,
-    val providerId: ProviderId? = null,
+data class HandoffFailure(
+    val providerId: ProviderId,
+    val message: String,
 )
 
 data class CompareUiState(
@@ -65,10 +68,17 @@ data class CompareUiState(
     val isComparing: Boolean = false,
     val hasCompared: Boolean = false,
     val isLocating: Boolean = false,
+    val pickupSuggestions: List<PlaceSuggestion> = emptyList(),
+    val dropoffSuggestions: List<PlaceSuggestion> = emptyList(),
+    val isSearchingPickup: Boolean = false,
+    val isSearchingDropoff: Boolean = false,
+    val pickupNoMatches: Boolean = false,
+    val dropoffNoMatches: Boolean = false,
     val results: Map<ProviderId, ProviderUiState> = emptyMap(),
     val installedProviders: Map<ProviderId, Boolean> = emptyMap(),
     val comparison: FareComparison.Comparison = FareComparison.Comparison(),
     val selectedProvider: ProviderId? = null,
+    val handoffFailure: HandoffFailure? = null,
     val message: UiMessage? = null,
     val showAbout: Boolean = false,
     val nowEpochSeconds: Long = 0L,
@@ -80,8 +90,10 @@ class CompareViewModel(
     private val providers: List<RideProvider>,
     private val handoff: HandoffGateway,
     private val locationSource: LocationSource,
+    private val geocoder: AddressGeocoder,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val searchDebounceMs: Long = SEARCH_DEBOUNCE_MS,
 ) : ViewModel() {
 
     val providerInfos: List<ProviderInfo> = providers.map { it.info }
@@ -94,6 +106,8 @@ class CompareViewModel(
     private var lastTrip: TripRequest? = null
     private var compareJob: Job? = null
     private var locationJob: Job? = null
+    private var pickupSearchJob: Job? = null
+    private var dropoffSearchJob: Job? = null
     private var comparisonGeneration = 0
 
     init {
@@ -107,9 +121,13 @@ class CompareViewModel(
                 pickupText = value,
                 pickupPlace = current.pickupPlace?.takeIf { it.label == value },
                 pickupError = null,
+                pickupSuggestions = emptyList(),
+                isSearchingPickup = false,
+                pickupNoMatches = false,
             )
         }
         if (hadComparison) clearResults()
+        scheduleAddressSearch(AddressField.PICKUP, value)
     }
 
     fun onDropoffChanged(value: String) {
@@ -119,12 +137,111 @@ class CompareViewModel(
                 dropoffText = value,
                 dropoffPlace = current.dropoffPlace?.takeIf { it.label == value },
                 dropoffError = null,
+                dropoffSuggestions = emptyList(),
+                isSearchingDropoff = false,
+                dropoffNoMatches = false,
+            )
+        }
+        if (hadComparison) clearResults()
+        scheduleAddressSearch(AddressField.DROPOFF, value)
+    }
+
+    fun selectPickupSuggestion(suggestion: PlaceSuggestion) {
+        pickupSearchJob?.cancel()
+        val hadComparison = _state.value.hasCompared
+        _state.update {
+            it.copy(
+                pickupText = suggestion.label,
+                pickupPlace = Place(suggestion.label, suggestion.coordinates),
+                pickupSuggestions = emptyList(),
+                isSearchingPickup = false,
+                pickupNoMatches = false,
+                pickupError = null,
             )
         }
         if (hadComparison) clearResults()
     }
 
+    fun selectDropoffSuggestion(suggestion: PlaceSuggestion) {
+        dropoffSearchJob?.cancel()
+        val hadComparison = _state.value.hasCompared
+        _state.update {
+            it.copy(
+                dropoffText = suggestion.label,
+                dropoffPlace = Place(suggestion.label, suggestion.coordinates),
+                dropoffSuggestions = emptyList(),
+                isSearchingDropoff = false,
+                dropoffNoMatches = false,
+                dropoffError = null,
+            )
+        }
+        if (hadComparison) clearResults()
+    }
+
+    private fun scheduleAddressSearch(field: AddressField, query: String) {
+        val existing = if (field == AddressField.PICKUP) pickupSearchJob else dropoffSearchJob
+        existing?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < MIN_SEARCH_LENGTH) {
+            publishSuggestions(field, emptyList(), searching = false, noMatches = false)
+            return
+        }
+        val job = viewModelScope.launch(dispatcher) {
+            delay(searchDebounceMs)
+            publishSearching(field, true)
+            val results = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                geocoder.search(trimmed, MAX_SUGGESTIONS)
+            }.orEmpty()
+            val latestQuery = when (field) {
+                AddressField.PICKUP -> _state.value.pickupText
+                AddressField.DROPOFF -> _state.value.dropoffText
+            }
+            if (latestQuery == query) {
+                publishSuggestions(field, results, searching = false, noMatches = results.isEmpty())
+            }
+        }
+        when (field) {
+            AddressField.PICKUP -> pickupSearchJob = job
+            AddressField.DROPOFF -> dropoffSearchJob = job
+        }
+    }
+
+    private fun publishSearching(field: AddressField, searching: Boolean) {
+        _state.update {
+            when (field) {
+                AddressField.PICKUP -> it.copy(isSearchingPickup = searching)
+                AddressField.DROPOFF -> it.copy(isSearchingDropoff = searching)
+            }
+        }
+    }
+
+    private fun publishSuggestions(
+        field: AddressField,
+        suggestions: List<PlaceSuggestion>,
+        searching: Boolean,
+        noMatches: Boolean,
+    ) {
+        _state.update {
+            when (field) {
+                AddressField.PICKUP -> it.copy(
+                    pickupSuggestions = suggestions,
+                    isSearchingPickup = searching,
+                    pickupNoMatches = noMatches,
+                )
+                AddressField.DROPOFF -> it.copy(
+                    dropoffSuggestions = suggestions,
+                    isSearchingDropoff = searching,
+                    dropoffNoMatches = noMatches,
+                )
+            }
+        }
+    }
+
+    private enum class AddressField { PICKUP, DROPOFF }
+
     fun onSwapLocations() {
+        pickupSearchJob?.cancel()
+        dropoffSearchJob?.cancel()
         _state.update { current ->
             current.copy(
                 pickupText = current.dropoffText,
@@ -133,6 +250,12 @@ class CompareViewModel(
                 dropoffPlace = current.pickupPlace,
                 pickupError = null,
                 dropoffError = null,
+                pickupSuggestions = emptyList(),
+                dropoffSuggestions = emptyList(),
+                isSearchingPickup = false,
+                isSearchingDropoff = false,
+                pickupNoMatches = false,
+                dropoffNoMatches = false,
             )
         }
         clearResults()
@@ -141,6 +264,8 @@ class CompareViewModel(
     fun clearTrip() {
         compareJob?.cancel()
         locationJob?.cancel()
+        pickupSearchJob?.cancel()
+        dropoffSearchJob?.cancel()
         comparisonGeneration++
         _state.update {
             CompareUiState(
@@ -159,11 +284,15 @@ class CompareViewModel(
             _state.update { it.copy(isLocating = true) }
             when (val outcome = locationSource.currentLocation()) {
                 is LocationOutcome.Success -> {
+                    pickupSearchJob?.cancel()
                     _state.update {
                         it.copy(
                             isLocating = false,
                             pickupText = CURRENT_LOCATION_LABEL,
                             pickupPlace = Place(CURRENT_LOCATION_LABEL, outcome.point),
+                            pickupSuggestions = emptyList(),
+                            isSearchingPickup = false,
+                            pickupNoMatches = false,
                             pickupError = null,
                         )
                     }
@@ -288,9 +417,12 @@ class CompareViewModel(
                 _state.update {
                     it.copy(
                         installedProviders = it.installedProviders + (id to false),
-                        message = if (outcome is HandoffOutcome.Failed) {
-                            UiMessage("Couldn't open the Play Store.", UiMessageAction.OPEN_STORE, id)
+                        handoffFailure = if (outcome is HandoffOutcome.Failed) {
+                            HandoffFailure(id, outcome.message)
                         } else {
+                            null
+                        },
+                        message = if (outcome is HandoffOutcome.Failed) null else {
                             UiMessage("${app.displayName} isn't installed. Opening its Play Store page.")
                         },
                     )
@@ -302,7 +434,7 @@ class CompareViewModel(
                         it.copy(message = UiMessage("Opening ${app.displayName}…"))
                     }
                     is HandoffOutcome.Failed -> _state.update {
-                        it.copy(message = UiMessage(outcome.message, UiMessageAction.OPEN_STORE, id))
+                        it.copy(handoffFailure = HandoffFailure(id, outcome.message))
                     }
                     is HandoffOutcome.OpenedStore -> _state.update {
                         it.copy(
@@ -319,8 +451,12 @@ class CompareViewModel(
         val app = apps[id] ?: return
         val outcome = handoff.openStore(app)
         if (outcome is HandoffOutcome.Failed) {
-            _state.update { it.copy(message = UiMessage(outcome.message)) }
+            _state.update { it.copy(handoffFailure = HandoffFailure(id, outcome.message)) }
         }
+    }
+
+    fun dismissHandoffFailure() {
+        _state.update { it.copy(handoffFailure = null) }
     }
 
     fun refreshInstalledApps() {
@@ -384,13 +520,24 @@ class CompareViewModel(
     companion object {
         const val CURRENT_LOCATION_LABEL = "Current location"
 
+        private const val SEARCH_DEBOUNCE_MS = 350L
+        private const val SEARCH_TIMEOUT_MS = 6_000L
+        private const val MAX_SUGGESTIONS = 5
+        private const val MIN_SEARCH_LENGTH = 2
+
         fun factory(
             providers: List<RideProvider>,
             handoff: HandoffGateway,
             locationSource: LocationSource,
+            geocoder: AddressGeocoder,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                CompareViewModel(providers = providers, handoff = handoff, locationSource = locationSource)
+                CompareViewModel(
+                    providers = providers,
+                    handoff = handoff,
+                    locationSource = locationSource,
+                    geocoder = geocoder,
+                )
             }
         }
     }

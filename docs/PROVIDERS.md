@@ -138,7 +138,9 @@ account in this environment, because no credentials/onboarding/proxy are availab
 ## Why the handoff uses launcher intents
 
 The app opens each provider with
-`PackageManager.getLaunchIntentForPackage(packageName)` and `startActivity`. Advantages:
+`PackageManager.getLaunchIntentForPackage(packageName)` and `startActivity`, falling back to a
+`MAIN`/`LAUNCHER` activity query on OEM builds that return no launch intent. Store fallback tries the
+Play Store package, then the `market://` URI, then the HTTPS listing. Advantages:
 
 - it is a documented Android mechanism;
 - it works with any version of the provider app;

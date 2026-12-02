@@ -1,8 +1,10 @@
 package sg.tehhanlin.ridecompare.data.handoff
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 
 /**
@@ -14,38 +16,67 @@ import android.net.Uri
  */
 class AndroidHandoffGateway(private val context: Context) : HandoffGateway {
 
+    private val packageManager: PackageManager get() = context.packageManager
+
     override fun isInstalled(app: ProviderApp): Boolean =
-        runCatching { context.packageManager.getLaunchIntentForPackage(app.packageName) != null }
-            .getOrDefault(false)
+        launchIntentFor(app) != null || isPackageInstalled(app.packageName)
 
     override fun openApp(app: ProviderApp): HandoffOutcome {
-        val intent = runCatching { context.packageManager.getLaunchIntentForPackage(app.packageName) }
-            .getOrNull()
-            ?: return HandoffOutcome.Failed("${app.displayName} isn't installed.")
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = launchIntentFor(app)
+            ?: return HandoffOutcome.Failed(
+                "${app.displayName} isn't installed, or it has no launchable screen.",
+            )
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         return start(intent, app)
     }
 
     override fun openStore(app: ProviderApp): HandoffOutcome {
-        val market = Intent(Intent.ACTION_VIEW, Uri.parse(app.marketUri))
-        market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (startSafely(market)) {
-            return HandoffOutcome.OpenedStore(app)
+        for (intent in storeIntents(app)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (startSafely(intent)) return HandoffOutcome.OpenedStore(app)
         }
-        val web = Intent(Intent.ACTION_VIEW, Uri.parse(app.playStoreUrl))
-        web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return if (startSafely(web)) {
-            HandoffOutcome.OpenedStore(app)
-        } else {
-            HandoffOutcome.Failed("Couldn't open the Play Store.")
-        }
+        return HandoffOutcome.Failed(
+            "Couldn't open the Play Store. Search for ${app.displayName} in the Play Store.",
+        )
     }
+
+    /**
+     * Some OEM builds return null from getLaunchIntentForPackage even when the app is installed.
+     * Fall back to querying the MAIN/LAUNCHER activity directly.
+     */
+    private fun launchIntentFor(app: ProviderApp): Intent? {
+        packageManager.getLaunchIntentForPackage(app.packageName)?.let { return it }
+        val query = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(app.packageName)
+        val activity = runCatching { packageManager.queryIntentActivities(query, 0) }
+            .getOrNull()
+            ?.firstOrNull()
+            ?: return null
+        return Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(ComponentName(app.packageName, activity.activityInfo.name))
+    }
+
+    private fun isPackageInstalled(packageName: String): Boolean = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0)
+        true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    private fun storeIntents(app: ProviderApp): List<Intent> = listOf(
+        Intent(Intent.ACTION_VIEW, Uri.parse(app.marketUri)).setPackage("com.android.vending"),
+        Intent(Intent.ACTION_VIEW, Uri.parse(app.marketUri)),
+        Intent(Intent.ACTION_VIEW, Uri.parse(app.playStoreUrl)),
+    )
 
     private fun start(intent: Intent, app: ProviderApp): HandoffOutcome =
         if (startSafely(intent)) {
             HandoffOutcome.OpenedApp(app)
         } else {
-            HandoffOutcome.Failed("Couldn't open ${app.displayName}.")
+            HandoffOutcome.Failed("Couldn't open ${app.displayName}. Try its Play Store listing.")
         }
 
     private fun startSafely(intent: Intent): Boolean = try {
@@ -54,6 +85,8 @@ class AndroidHandoffGateway(private val context: Context) : HandoffGateway {
     } catch (e: ActivityNotFoundException) {
         false
     } catch (e: SecurityException) {
+        false
+    } catch (e: IllegalArgumentException) {
         false
     }
 }

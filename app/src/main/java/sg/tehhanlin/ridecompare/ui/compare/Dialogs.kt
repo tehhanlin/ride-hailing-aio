@@ -167,6 +167,39 @@ private fun TripDetailRow(label: String, value: String) {
 }
 
 @Composable
+fun HandoffFailureDialog(
+    providerName: String,
+    message: String,
+    onOpenStore: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.handoff_failure_title, providerName)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(message)
+                Text(
+                    text = stringResource(R.string.handoff_failure_body, providerName),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOpenStore) {
+                Text(stringResource(R.string.handoff_open_store))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.handoff_cancel))
+            }
+        },
+    )
+}
+
+@Composable
 fun AboutDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,

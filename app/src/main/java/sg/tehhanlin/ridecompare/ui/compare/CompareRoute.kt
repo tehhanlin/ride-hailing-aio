@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -50,18 +48,13 @@ fun CompareRoute(viewModel: CompareViewModel) {
     }
 
     val message = state.message
-    val playStoreLabel = stringResource(sg.tehhanlin.ridecompare.R.string.open_play_store)
     LaunchedEffect(message) {
         if (message == null) return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
+        snackbarHostState.showSnackbar(
             message = message.text,
-            actionLabel = if (message.action == UiMessageAction.OPEN_STORE) playStoreLabel else null,
             withDismissAction = true,
-            duration = if (message.action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            duration = SnackbarDuration.Short,
         )
-        if (result == SnackbarResult.ActionPerformed) {
-            message.providerId?.let(viewModel::openStore)
-        }
         viewModel.consumeMessage()
     }
 
@@ -85,6 +78,8 @@ fun CompareRoute(viewModel: CompareViewModel) {
             }
         },
         onCompare = viewModel::compare,
+        onPickupSuggestionSelected = viewModel::selectPickupSuggestion,
+        onDropoffSuggestionSelected = viewModel::selectDropoffSuggestion,
         onSelectProvider = viewModel::selectProvider,
         onRetry = viewModel::retryProvider,
         onShowAbout = viewModel::showAbout,
@@ -107,6 +102,22 @@ fun CompareRoute(viewModel: CompareViewModel) {
             info = info,
             onConfirm = viewModel::confirmHandoff,
             onDismiss = viewModel::dismissHandoff,
+        )
+    }
+
+    state.handoffFailure?.let { failure ->
+        val providerName = viewModel.providerInfos
+            .firstOrNull { it.id == failure.providerId }
+            ?.displayName
+            ?: "the app"
+        HandoffFailureDialog(
+            providerName = providerName,
+            message = failure.message,
+            onOpenStore = {
+                viewModel.dismissHandoffFailure()
+                viewModel.openStore(failure.providerId)
+            },
+            onDismiss = viewModel::dismissHandoffFailure,
         )
     }
 

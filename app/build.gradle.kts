@@ -39,8 +39,8 @@ android {
         applicationId = "sg.tehhanlin.ridecompare"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         // Direct partner credentials are debug-only; release builds must use GRAB_PROXY_URL.
         buildConfigField("String", "GRAB_CLIENT_ID", "\"\"")

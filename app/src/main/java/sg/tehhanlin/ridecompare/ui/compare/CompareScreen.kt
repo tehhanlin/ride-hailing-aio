@@ -1,5 +1,6 @@
 package sg.tehhanlin.ridecompare.ui.compare
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,16 +18,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,10 +44,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -54,8 +66,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import sg.tehhanlin.ridecompare.R
+import sg.tehhanlin.ridecompare.data.geo.PlaceSuggestion
 import sg.tehhanlin.ridecompare.domain.ProviderInfo
 import sg.tehhanlin.ridecompare.domain.TripInputError
 
@@ -73,10 +87,31 @@ fun CompareScreen(
     onClear: () -> Unit,
     onUseCurrentLocation: () -> Unit,
     onCompare: () -> Unit,
+    onPickupSuggestionSelected: (PlaceSuggestion) -> Unit,
+    onDropoffSuggestionSelected: (PlaceSuggestion) -> Unit,
     onSelectProvider: (sg.tehhanlin.ridecompare.domain.ProviderId) -> Unit,
     onRetry: (sg.tehhanlin.ridecompare.domain.ProviderId) -> Unit,
     onShowAbout: () -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val pickupScrollOffsetPx = with(density) { 24.dp.roundToPx() }
+    val destinationScrollOffsetPx = with(density) { 190.dp.roundToPx() }
+    LaunchedEffect(state.hasCompared) {
+        if (state.hasCompared) listState.animateScrollToItem(RESULTS_ITEM_INDEX)
+    }
+    // Keep the focused field and its suggestions above the on-screen keyboard.
+    LaunchedEffect(state.pickupSuggestions.isNotEmpty()) {
+        if (state.pickupSuggestions.isNotEmpty()) {
+            listState.animateScrollToItem(TRIP_ITEM_INDEX, scrollOffset = pickupScrollOffsetPx)
+        }
+    }
+    LaunchedEffect(state.dropoffSuggestions.isNotEmpty()) {
+        if (state.dropoffSuggestions.isNotEmpty()) {
+            listState.animateScrollToItem(TRIP_ITEM_INDEX, scrollOffset = destinationScrollOffsetPx)
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -112,6 +147,7 @@ fun CompareScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -132,6 +168,8 @@ fun CompareScreen(
                     onClear = onClear,
                     onUseCurrentLocation = onUseCurrentLocation,
                     onCompare = onCompare,
+                    onPickupSuggestionSelected = onPickupSuggestionSelected,
+                    onDropoffSuggestionSelected = onDropoffSuggestionSelected,
                     modifier = contentWidth,
                 )
             }
@@ -141,6 +179,7 @@ fun CompareScreen(
                     providers = providers,
                     onSelectProvider = onSelectProvider,
                     onRetry = onRetry,
+                    onCompare = onCompare,
                     modifier = contentWidth,
                 )
             }
@@ -210,14 +249,28 @@ private fun TripCard(
     onClear: () -> Unit,
     onUseCurrentLocation: () -> Unit,
     onCompare: () -> Unit,
+    onPickupSuggestionSelected: (PlaceSuggestion) -> Unit,
+    onDropoffSuggestionSelected: (PlaceSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
-    val pickupErrorText: @Composable (() -> Unit)? = state.pickupError?.let { error ->
-        { Text(stringResource(error.messageRes())) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var pickupFocused by remember { mutableStateOf(false) }
+    var dropoffFocused by remember { mutableStateOf(false) }
+
+    val pickupError = state.pickupError
+    val dropoffError = state.dropoffError
+    val pickupSupportingText: @Composable (() -> Unit)? = when {
+        pickupError != null -> { { Text(stringResource(pickupError.messageRes())) } }
+        state.isSearchingPickup -> { { Text(stringResource(R.string.searching_addresses)) } }
+        state.pickupNoMatches -> { { Text(stringResource(R.string.no_address_matches)) } }
+        else -> null
     }
-    val dropoffErrorText: @Composable (() -> Unit)? = state.dropoffError?.let { error ->
-        { Text(stringResource(error.messageRes())) }
+    val dropoffSupportingText: @Composable (() -> Unit)? = when {
+        dropoffError != null -> { { Text(stringResource(dropoffError.messageRes())) } }
+        state.isSearchingDropoff -> { { Text(stringResource(R.string.searching_addresses)) } }
+        state.dropoffNoMatches -> { { Text(stringResource(R.string.no_address_matches)) } }
+        else -> null
     }
     Card(
         modifier = modifier,
@@ -245,7 +298,6 @@ private fun TripCard(
             OutlinedTextField(
                 value = state.pickupText,
                 onValueChange = onPickupChanged,
-                modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.pickup_label)) },
                 placeholder = { Text(stringResource(R.string.pickup_placeholder)) },
                 leadingIcon = {
@@ -269,9 +321,12 @@ private fun TripCard(
                     }
                 },
                 isError = state.pickupError != null,
-                supportingText = pickupErrorText,
+                supportingText = pickupSupportingText,
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { pickupFocused = it.isFocused },
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Next,
@@ -280,20 +335,32 @@ private fun TripCard(
                     onNext = { focusManager.moveFocus(FocusDirection.Down) },
                 ),
             )
+            if (pickupFocused && state.pickupSuggestions.isNotEmpty()) {
+                AddressSuggestionList(
+                    suggestions = state.pickupSuggestions,
+                    onSuggestionSelected = {
+                        onPickupSuggestionSelected(it)
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                    },
+                )
+            }
 
             OutlinedTextField(
                 value = state.dropoffText,
                 onValueChange = onDropoffChanged,
-                modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.dropoff_label)) },
                 placeholder = { Text(stringResource(R.string.dropoff_placeholder)) },
                 leadingIcon = {
                     Icon(imageVector = Icons.Default.Place, contentDescription = null)
                 },
                 isError = state.dropoffError != null,
-                supportingText = dropoffErrorText,
+                supportingText = dropoffSupportingText,
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { dropoffFocused = it.isFocused },
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
@@ -305,6 +372,16 @@ private fun TripCard(
                     },
                 ),
             )
+            if (dropoffFocused && state.dropoffSuggestions.isNotEmpty()) {
+                AddressSuggestionList(
+                    suggestions = state.dropoffSuggestions,
+                    onSuggestionSelected = {
+                        onDropoffSuggestionSelected(it)
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                    },
+                )
+            }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -367,6 +444,7 @@ private fun ResultsSection(
     providers: List<ProviderInfo>,
     onSelectProvider: (sg.tehhanlin.ridecompare.domain.ProviderId) -> Unit,
     onRetry: (sg.tehhanlin.ridecompare.domain.ProviderId) -> Unit,
+    onCompare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -383,7 +461,24 @@ private fun ResultsSection(
             )
             if (state.isComparing) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else if (state.hasCompared) {
+                TextButton(onClick = onCompare) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.refresh_results))
+                }
             }
+        }
+        if (state.isComparing) {
+            Text(
+                text = stringResource(R.string.checking_four_providers),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         if (!state.hasCompared) {
@@ -394,6 +489,10 @@ private fun ResultsSection(
                     comparison = state.comparison,
                     providers = providers,
                 )
+            }
+
+            if (!state.isComparing && !state.comparison.hasQuotes) {
+                NoLiveFaresCard()
             }
 
             providers.forEach { provider ->
@@ -408,8 +507,47 @@ private fun ResultsSection(
                 )
             }
 
-            if (!state.isComparing && !state.comparison.hasQuotes) {
-                NoLiveFaresCard()
+        }
+    }
+}
+
+@Composable
+private fun AddressSuggestionList(
+    suggestions: List<PlaceSuggestion>,
+    onSuggestionSelected: (PlaceSuggestion) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
+    ) {
+        Column {
+            suggestions.forEachIndexed { index, suggestion ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSuggestionSelected(suggestion) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Place,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = suggestion.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (index != suggestions.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                }
             }
         }
     }
@@ -520,3 +658,7 @@ internal fun TripInputError.messageRes(): Int = when (this) {
     TripInputError.DROPOFF_TOO_SHORT -> R.string.validation_dropoff_short
     TripInputError.SAME_LOCATION -> R.string.validation_same_location
 }
+
+
+private const val TRIP_ITEM_INDEX = 1
+private const val RESULTS_ITEM_INDEX = 2

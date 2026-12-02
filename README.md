@@ -7,6 +7,7 @@ A small, honest Android app for comparing rides in Singapore across **Grab**, **
 <p>
   <img src="docs/screenshots/home.png" width="260" alt="Trip form with pickup and destination fields" />
   <img src="docs/screenshots/results.png" width="260" alt="Provider cards showing unavailable live fares and app handoff buttons" />
+  <img src="docs/screenshots/autocomplete.png" width="260" alt="Singapore address suggestions while typing" />
 </p>
 
 _Screenshots from an API 35 emulator. No Grab credentials or proxy are configured, so every provider
@@ -14,11 +15,11 @@ correctly reports that no live fare is available._
 
 ## What the app does
 
-- Enter a Singapore pickup and destination once (typed, or pickup from an explicitly requested one-shot current location).
+- Type a Singapore address and pick from **live Singapore suggestions** (device geocoder, Singapore-filtered), with postal code/landmark fallback and a one-shot current-location option.
 - Validate missing, too-short and identical locations before any network call.
-- Ask each provider integration for fares in parallel and show a **distinct status per provider**: loading, live quote, no quote, unavailable, or error.
+- Ask each provider integration for fares in parallel, **auto-scroll to the results**, and show a **distinct status per provider**: loading, live quote, no quote, unavailable, or error.
 - Compare valid quotes in SGD, badge the lowest returned estimate, and explain ride-type, fee and freshness caveats next to the number.
-- Confirm the trip, then hand off to the chosen provider's official app. If the app is missing, offer that provider's Play Store listing. Never silently switch providers.
+- Confirm the trip, then hand off to the chosen provider's official app. If the app is missing or fails to launch, show a clear dialog and offer that provider's Play Store listing. Never silently switch providers.
 - Work with screen readers, large fonts, dark mode and phone/tablet widths.
 
 ## Provider support at a glance
@@ -166,10 +167,10 @@ never with a placeholder price.
 ## How the comparison and handoff work
 
 1. **Validate** the trip locally. Blank, too-short and identical locations are rejected before any provider is called.
-2. **Query in parallel.** Grab resolves typed addresses to Singapore coordinates (`android.location.Geocoder`) and calls the PPA estimate endpoint. The other three adapters return an explicit “unavailable” result with the reason.
+2. **Resolve addresses and query in parallel.** Suggestions come from the device geocoder as you type; selecting one stores its coordinates. If you typed without selecting, Grab resolves the text to Singapore coordinates before calling the PPA estimate endpoint. The other three adapters return an explicit “unavailable” result with the reason.
 3. **Compare only valid quotes.** Expired quotes and non-SGD amounts are excluded. The lowest badge uses the lower bound of each returned range. The summary states that ride types, included fees and quote times can differ.
 4. **Confirm the handoff.** A dialog shows the provider, from/to and the returned estimate (if any), and says the ride is **not booked** yet.
-5. **Launch the provider app** with its normal launcher intent. If it is missing or fails to launch, the app offers that provider's Play Store listing. The user may need to re-enter the trip in the provider app; no undocumented deep links are used.
+5. **Launch the provider app** with its normal launcher intent (with a MAIN/LAUNCHER fallback for OEMs that return no launch intent). If it is missing or fails to launch, an explicit dialog offers that provider's Play Store listing (Play Store app, then market URI, then web listing). The user may need to re-enter the trip in the provider app; no undocumented deep links are used.
 
 ## Architecture
 
@@ -177,14 +178,14 @@ never with a placeholder price.
 app/src/main/java/sg/tehhanlin/ridecompare/
 ├── domain/                 # Pure Kotlin: models, validation, fare comparison
 │   ├── Models.kt           # ProviderId, FareQuote, Money, ProviderResult, RideProvider
-│   ├── TripValidator.kt    # Singapore trip validation + haversine
+│   ├── TripValidator.kt    # Singapore trip validation
 │   └── FareComparison.kt   # Lowest-valid-fare logic + caveat flags
 ├── data/
 │   ├── providers/          # Provider adapters
 │   │   ├── ProviderCatalog.kt
 │   │   ├── UnavailableProviders.kt
 │   │   └── grab/           # Documented Grab PPA client + DTOs + adapter
-│   ├── geo/                # Geocoder + one-shot LocationManager source
+│   ├── geo/                # Singapore suggestions/geocoding + one-shot location
 │   └── handoff/            # Install check, launch/store decision, Android launcher
 ├── ui/compare/             # Compose screen, ViewModel, dialogs
 ├── ui/theme/               # Material 3 theme
@@ -197,27 +198,27 @@ app/src/main/java/sg/tehhanlin/ridecompare/
 
 JVM unit tests cover:
 
-- trip validation (blank, short, identical, case/whitespace/`Singapore` suffix, coordinate proximity)
+- trip validation (blank, short, identical, case/whitespace/`Singapore` suffix)
 - fare comparison (lowest across providers, ties, expired quote exclusion, SGD-only, ride-type and fee caveats)
 - provider catalog (exact package names, capabilities, store URLs)
 - handoff planning (installed → app, missing → that provider's store, never another provider)
-- Grab API client against a `MockWebServer` (token reuse, 401 refresh, 403/429 mapping, malformed JSON, empty/invalid estimates, six-decimal coordinates)
-- ViewModel orchestration (per-provider statuses, isolated failures, handoff outcomes, location, retry, swap)
+- Grab API client against a `MockWebServer` (token reuse, 401 refresh, 403/429 mapping, malformed JSON, empty/invalid estimates, six-decimal coordinates, proxy mode)
+- ViewModel orchestration (per-provider statuses, isolated failures, handoff outcomes and failures, location, retry, swap, expiry refresh, debounced address suggestions)
 
 ```bash
 ./gradlew :app:testDebugUnitTest
 ```
 
 Instrumented UI tests are not included. The app was additionally smoke-tested on an API 35 arm64
-emulator: launch, empty/identical validation, compare statuses, handoff confirmation dialog, location
-permission rationale and the one-shot location flow were exercised manually. That smoke test is not a
-substitute for a committed instrumentation suite.
+emulator: launch, autocomplete suggestions, empty/identical validation, compare auto-scroll, handoff
+confirmation and failure dialogs, the one-shot location flow, and launching an installed dummy provider
+app were exercised manually. That smoke test is not a substitute for a committed instrumentation suite.
 
 ## Known limitations
 
 - **No live prices for Gojek, TADA or CDG Zig.** This is a provider-API limitation, not a missing screen. The app opens their apps so you can see the fare and finish the booking.
 - **Grab live fares require partner credentials.** Without onboarding, Grab is reported unavailable. The Grab client was written against the published contract, but could not be exercised against a real partner account in this environment.
-- **Address → coordinates uses the device geocoder.** It is biased to Singapore and fails clearly when unavailable. There is no address autocomplete or map picker yet.
+- **Address suggestions come from the device geocoder.** Results are Singapore-filtered and limited to a handful of matches. If the device has no geocoder or no match, the field says so and manual entry still works for handoff; Grab will report that it can't resolve the address. There is no map picker yet.
 - **Fresh location on Android 8–10.** Those versions fall back to the last known fix (rejected if older than five minutes); Android 11+ requests a fresh single fix.
 - **Handoff opens the provider's home screen.** We found no documented consumer deep link that pre-fills a full trip for any of the four providers, so the app does not invent one. (Public `grab://` and `gojek://` schemes are documented for payment/wallet redirects, not trip prefill.) The trip is shown before handoff so it can be re-entered.
 - **No booking inside this app**, by design. Provider terms and safety rules require the booking to happen in the provider's own app.

@@ -2,8 +2,12 @@ package sg.tehhanlin.ridecompare.ui.compare
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -13,8 +17,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import sg.tehhanlin.ridecompare.data.geo.AddressGeocoder
+import sg.tehhanlin.ridecompare.data.geo.GeocodeOutcome
 import sg.tehhanlin.ridecompare.data.geo.LocationOutcome
 import sg.tehhanlin.ridecompare.data.geo.LocationSource
+import sg.tehhanlin.ridecompare.data.geo.PlaceSuggestion
 import sg.tehhanlin.ridecompare.data.handoff.HandoffGateway
 import sg.tehhanlin.ridecompare.data.handoff.HandoffOutcome
 import sg.tehhanlin.ridecompare.data.handoff.ProviderApp
@@ -67,6 +74,85 @@ class CompareViewModelTest {
         assertTrue(state.stateFor(ProviderId.CDG_ZIG) is ProviderUiState.Error)
         assertEquals(1, state.comparison.lowestQuoteIds.size)
         assertTrue(state.comparison.hasQuotes)
+    }
+
+    @Test
+    fun `typing resolves suggestions and selecting one stores coordinates`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val suggestion = PlaceSuggestion(
+            label = "Marina Bay Sands, 10 Bayfront Ave, Singapore 018956",
+            coordinates = GeoPoint(1.2834, 103.8607),
+        )
+        val geocoder = FakeGeocoder(listOf(suggestion))
+        val viewModel = CompareViewModel(
+            providers = listOf(FakeProvider(ProviderCatalog.GRAB, ProviderResult.NoQuote("x"))),
+            handoff = FakeHandoff(),
+            locationSource = FakeLocation(),
+            geocoder = geocoder,
+            clock = { now },
+            dispatcher = dispatcher,
+            searchDebounceMs = 300L,
+        )
+
+        viewModel.onPickupChanged("Marina Bay")
+        advanceTimeBy(350)
+        runCurrent()
+
+        assertEquals(listOf(suggestion), viewModel.state.value.pickupSuggestions)
+        assertEquals(listOf("Marina Bay"), geocoder.queries)
+
+        viewModel.selectPickupSuggestion(suggestion)
+
+        assertEquals(suggestion.label, viewModel.state.value.pickupText)
+        assertEquals(suggestion.coordinates, viewModel.state.value.pickupPlace?.coordinates)
+        assertTrue(viewModel.state.value.pickupSuggestions.isEmpty())
+    }
+
+    @Test
+    fun `empty address results set a no-match hint`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val geocoder = FakeGeocoder(emptyList())
+        val viewModel = CompareViewModel(
+            providers = listOf(FakeProvider(ProviderCatalog.GRAB, ProviderResult.NoQuote("x"))),
+            handoff = FakeHandoff(),
+            locationSource = FakeLocation(),
+            geocoder = geocoder,
+            clock = { now },
+            dispatcher = dispatcher,
+            searchDebounceMs = 300L,
+        )
+
+        viewModel.onPickupChanged("Nowhere Road")
+        advanceTimeBy(350)
+        runCurrent()
+
+        assertTrue(viewModel.state.value.pickupNoMatches)
+        assertTrue(viewModel.state.value.pickupSuggestions.isEmpty())
+    }
+
+    @Test
+    fun `short queries do not hit the geocoder`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val geocoder = FakeGeocoder(emptyList())
+        val viewModel = CompareViewModel(
+            providers = listOf(FakeProvider(ProviderCatalog.GRAB, ProviderResult.NoQuote("x"))),
+            handoff = FakeHandoff(),
+            locationSource = FakeLocation(),
+            geocoder = geocoder,
+            clock = { now },
+            dispatcher = dispatcher,
+            searchDebounceMs = 300L,
+        )
+
+        viewModel.onPickupChanged("M")
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertTrue(geocoder.queries.isEmpty())
+        assertTrue(viewModel.state.value.pickupSuggestions.isEmpty())
     }
 
     @Test
@@ -177,9 +263,32 @@ class CompareViewModelTest {
         viewModel.selectProvider(ProviderId.GRAB)
         viewModel.confirmHandoff()
 
-        assertEquals(UiMessageAction.OPEN_STORE, viewModel.state.value.message?.action)
+        assertEquals(ProviderId.GRAB, viewModel.state.value.handoffFailure?.providerId)
+        viewModel.dismissHandoffFailure()
+        assertNull(viewModel.state.value.handoffFailure)
         viewModel.openStore(ProviderId.GRAB)
         assertEquals("com.grabtaxi.passenger", handoff.openedStore?.packageName)
+    }
+
+    @Test
+    fun `store failure is surfaced as a handoff failure`() {
+        val handoff = FakeHandoff(
+            installed = emptySet(),
+            storeOutcome = HandoffOutcome.Failed("No store on this device."),
+        )
+        val viewModel = viewModel(
+            providers = listOf(FakeProvider(ProviderCatalog.GRAB, ProviderResult.NoQuote("x"))),
+            handoff = handoff,
+        )
+
+        viewModel.onPickupChanged("Marina Bay Sands")
+        viewModel.onDropoffChanged("Changi Airport")
+        viewModel.compare()
+        viewModel.selectProvider(ProviderId.GRAB)
+        viewModel.confirmHandoff()
+
+        assertEquals("No store on this device.", viewModel.state.value.handoffFailure?.message)
+        assertEquals(ProviderId.GRAB, viewModel.state.value.handoffFailure?.providerId)
     }
 
     @Test
@@ -247,6 +356,7 @@ class CompareViewModelTest {
             providers = listOf(grab),
             handoff = FakeHandoff(),
             locationSource = FakeLocation(),
+            geocoder = FakeGeocoder(),
             clock = { now },
             dispatcher = dispatcher,
         )
@@ -316,12 +426,15 @@ class CompareViewModelTest {
         providers: List<RideProvider>,
         handoff: HandoffGateway = FakeHandoff(),
         location: LocationSource = FakeLocation(),
+        geocoder: AddressGeocoder = FakeGeocoder(),
     ): CompareViewModel = CompareViewModel(
         providers = providers,
         handoff = handoff,
         locationSource = location,
+        geocoder = geocoder,
         clock = { now },
         dispatcher = dispatcher,
+        searchDebounceMs = 0L,
     )
 
     private fun quote(provider: ProviderId, min: String): FareQuote = FareQuote(
@@ -365,6 +478,19 @@ class CompareViewModelTest {
         override fun openStore(app: ProviderApp): HandoffOutcome {
             openedStore = app
             return storeOutcome ?: HandoffOutcome.OpenedStore(app)
+        }
+    }
+
+    private class FakeGeocoder(
+        private val suggestions: List<PlaceSuggestion> = emptyList(),
+    ) : AddressGeocoder {
+        val queries = mutableListOf<String>()
+
+        override suspend fun findPlace(address: String): GeocodeOutcome = GeocodeOutcome.NotFound
+
+        override suspend fun search(address: String, limit: Int): List<PlaceSuggestion> {
+            queries += address
+            return suggestions.take(limit)
         }
     }
 

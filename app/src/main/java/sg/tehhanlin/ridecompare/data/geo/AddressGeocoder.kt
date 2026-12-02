@@ -12,6 +12,12 @@ import sg.tehhanlin.ridecompare.domain.GeoPoint
 import java.util.Locale
 import kotlin.coroutines.resume
 
+/** One selectable address match shown under the trip fields. */
+data class PlaceSuggestion(
+    val label: String,
+    val coordinates: GeoPoint,
+)
+
 /** Result of turning typed text into coordinates. Only providers whose API needs lat/lng use this. */
 sealed interface GeocodeOutcome {
     data class Found(val point: GeoPoint, val formattedAddress: String) : GeocodeOutcome
@@ -22,6 +28,9 @@ sealed interface GeocodeOutcome {
 
 interface AddressGeocoder {
     suspend fun findPlace(address: String): GeocodeOutcome
+
+    /** Type-ahead lookup restricted to Singapore. Returns an empty list when nothing matches. */
+    suspend fun search(address: String, limit: Int = 5): List<PlaceSuggestion>
 }
 
 /**
@@ -48,14 +57,9 @@ class AndroidAddressGeocoder(private val context: Context) : AddressGeocoder {
         }
         val query = SingaporeAddressQuery.build(address)
         try {
-            val results = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                geocodeAsync(query)
-            } else {
-                @Suppress("DEPRECATION")
-                Geocoder(context, SINGAPORE_LOCALE).getFromLocationName(query, MAX_RESULTS)
-            }
-            val singaporeResult = results?.firstOrNull { it.isInSingapore() }
-            val chosen = singaporeResult ?: return@withContext GeocodeOutcome.NotFound
+            val results = geocode(query, MAX_RESULTS)
+            val chosen = results.firstOrNull { it.isInSingapore() }
+                ?: return@withContext GeocodeOutcome.NotFound
             val point = GeoPoint(chosen.latitude, chosen.longitude)
             val label = chosen.getAddressLine(0) ?: address.trim()
             GeocodeOutcome.Found(point, label)
@@ -68,12 +72,48 @@ class AndroidAddressGeocoder(private val context: Context) : AddressGeocoder {
         }
     }
 
+    override suspend fun search(address: String, limit: Int): List<PlaceSuggestion> =
+        withContext(Dispatchers.IO) {
+            val trimmed = address.trim()
+            if (trimmed.length < MIN_SEARCH_LENGTH || !Geocoder.isPresent()) {
+                return@withContext emptyList()
+            }
+            try {
+                geocode(SingaporeAddressQuery.build(trimmed), limit)
+                    .asSequence()
+                    .filter { it.isInSingapore() }
+                    .mapNotNull { it.toSuggestion() }
+                    .distinctBy { it.label }
+                    .take(limit)
+                    .toList()
+            } catch (e: java.io.IOException) {
+                emptyList()
+            } catch (e: IllegalArgumentException) {
+                emptyList()
+            } catch (e: SecurityException) {
+                emptyList()
+            }
+        }
+
+    private suspend fun geocode(query: String, limit: Int): List<Address> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            geocodeAsync(query, limit)
+        } else {
+            @Suppress("DEPRECATION")
+            Geocoder(context, SINGAPORE_LOCALE).getFromLocationName(query, limit).orEmpty()
+        }
+
+    private fun Address.toSuggestion(): PlaceSuggestion? {
+        val label = getAddressLine(0) ?: featureName ?: return null
+        return PlaceSuggestion(label = label, coordinates = GeoPoint(latitude, longitude))
+    }
+
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private suspend fun geocodeAsync(query: String): List<Address> =
+    private suspend fun geocodeAsync(query: String, limit: Int): List<Address> =
         suspendCancellableCoroutine { continuation ->
             Geocoder(context, SINGAPORE_LOCALE).getFromLocationName(
                 query,
-                MAX_RESULTS,
+                limit,
                 object : Geocoder.GeocodeListener {
                     override fun onGeocode(addresses: MutableList<Address>) {
                         if (continuation.isActive) continuation.resume(addresses)
@@ -94,6 +134,7 @@ class AndroidAddressGeocoder(private val context: Context) : AddressGeocoder {
 
     private companion object {
         const val MAX_RESULTS = 5
+        const val MIN_SEARCH_LENGTH = 2
         val SINGAPORE_LOCALE: Locale = Locale("en", "SG")
     }
 }

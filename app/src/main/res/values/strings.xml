@@ -28,6 +28,8 @@
 
     <!-- Results -->
     <string name="results_title">Fare comparison</string>
+    <string name="refresh_results">Refresh</string>
+    <string name="checking_four_providers">Checking Grab, Gojek, TADA and CDG Zig…</string>
     <string name="results_empty">Enter a pickup and destination, then tap Compare fares to check each provider.</string>
     <string name="status_idle">Not checked yet</string>
     <string name="status_loading">Checking fare…</string>
@@ -63,6 +65,9 @@
     <string name="handoff_continue">Open %1$s</string>
     <string name="handoff_get_app">Get %1$s</string>
     <string name="handoff_cancel">Cancel</string>
+    <string name="handoff_failure_title">Couldn\'t open %1$s</string>
+    <string name="handoff_failure_body">You can install or update %1$s from the Play Store, then try again.</string>
+    <string name="handoff_open_store">Open Play Store</string>
     <string name="handoff_booked_note">Booking happens in the provider app, not here.</string>
 
     <!-- About dialog -->
@@ -84,6 +89,8 @@
     <string name="disclaimer">Estimates only. Availability, final pricing and booking are handled by the provider you choose.</string>
     <string name="app_subtitle">Singapore</string>
     <string name="swap_short">Swap</string>
+    <string name="searching_addresses">Finding Singapore addresses…</string>
+    <string name="no_address_matches">No matching Singapore address. Try a postal code or landmark.</string>
     <string name="trip_hint">Singapore addresses, landmarks or postal codes</string>
     <string name="capability_live">Partner fare API</string>
     <string name="capability_partner">Partner API only</string>
@@ -91,5 +98,4 @@
     <string name="results_empty_detail">Only a provider with a documented, authorised fare API can return a live price. The others are opened directly so you can see their price there.</string>
     <string name="no_live_fares_title">No live fare was returned</string>
     <string name="no_live_fares_body">None of the configured integrations produced a price for this trip. Open a provider app to see its fare, then come back and compare again. Your trip stays on this screen.</string>
-    <string name="open_play_store">Play Store</string>
 </resources>
